@@ -174,7 +174,7 @@ jobs:
           test -s build/Nusantara-Zaman-Kerajaan-debug.apk
           unzip -t build/Nusantara-Zaman-Kerajaan-debug.apk >/dev/null
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose build/Nusantara-Zaman-Kerajaan-debug.apk
-          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging build/Nusantara-Zaman-Kerajaan-debug.apk | head -n 3
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging build/Nusantara-Zaman-Kerajaan-debug.apk | sed -n '1,3p'
           sha256sum build/Nusantara-Zaman-Kerajaan-debug.apk
 
       - name: Upload APK artifact
