@@ -25,6 +25,7 @@ concurrency:
 
 jobs:
   build-apk:
+    if: github.event.head_commit.message != 'Generate procedural game assets'
     name: Audit and export Android APK
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -160,6 +161,18 @@ jobs:
           python3 tools/make_assets.py
           python3 tools/make_audio.py
           python3 tools/make_menu.py
+
+      - name: Commit generated project assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add art/ui art/menu_bg.png art/lambang_*.png audio/
+          if ! git diff --cached --quiet; then
+            git commit -m "Generate procedural game assets"
+            git push origin "HEAD:main"
+          fi
 
       - name: Run static checks and balance audit
         shell: bash
