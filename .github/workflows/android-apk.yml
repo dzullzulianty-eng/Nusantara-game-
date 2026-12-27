@@ -151,6 +151,16 @@ jobs:
             echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android"
           } >> "$GITHUB_ENV"
 
+      - name: Generate procedural artwork and sounds
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check numpy pillow
+          mkdir -p art/ui art/tokoh audio
+          python3 tools/make_assets.py
+          python3 tools/make_audio.py
+          python3 tools/make_menu.py
+
       - name: Run static checks and balance audit
         shell: bash
         run: |
