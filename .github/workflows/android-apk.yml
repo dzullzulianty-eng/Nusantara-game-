@@ -25,7 +25,7 @@ concurrency:
 
 jobs:
   build-apk:
-    if: github.event.head_commit.message != 'Generate procedural game assets' && github.event.head_commit.message != 'Import Nusantara project source and prepare Android build'
+    if: github.event.head_commit.message != 'Import Nusantara project source and prepare Android build'
     name: Audit and export Android APK
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -38,39 +38,60 @@ jobs:
         with:
           persist-credentials: true
 
-      - name: Import uploaded project ZIP (when present)
+      - name: Import uploaded project ZIP
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t archives < <(find . -maxdepth 3 -type f -iname '*.zip' -not -path './.git/*' -not -path './.ci-import/*' | sort)
+          shopt -s nullglob
+          archives=( ./*.zip )
           if [ "${#archives[@]}" -gt 1 ]; then
-            echo "::error::Ada lebih dari satu ZIP. Sisakan satu ZIP proyek di root repository."
+            echo "::error::Ditemukan lebih dari satu ZIP. Sisakan satu ZIP proyek tahap 26 di root repository."
             printf '%s\n' "${archives[@]}"
             exit 1
           fi
-
           if [ "${#archives[@]}" -eq 1 ]; then
             archive="${archives[0]}"
-            echo "Mengimpor: $archive"
+            echo "Mengimpor ${archive}"
             rm -rf .ci-import
             mkdir -p .ci-import
             unzip -q "$archive" -d .ci-import
-            source_project="$(find .ci-import -type f -name project.godot -print -quit)"
-            if [ -z "$source_project" ]; then
-              echo "::error::Arsip ZIP tidak berisi project.godot."
+            project_file="$(find .ci-import -type f -name project.godot -print -quit)"
+            if [ -z "$project_file" ]; then
+              echo "::error::ZIP tidak berisi project.godot."
               exit 1
             fi
-            source_dir="$(dirname "$source_project")"
-            cp -a "$source_dir"/. .
+            project_dir="$(dirname "$project_file")"
+            cp -a "$project_dir"/. .
             rm -rf .ci-import "$archive"
           fi
 
-          if [ ! -f project.godot ]; then
-            echo "::error::project.godot belum ditemukan. Unggah nusantara_tahap26.zip ke root repository terlebih dahulu."
-            exit 1
-          fi
+          required_files=(
+            project.godot
+            main.tscn
+            export_presets.cfg
+            icon.png
+            scripts/main.gd
+            scripts/factions.gd
+            scripts/data.gd
+            shaders/terrain.gdshader
+            tests/test_economy.gd
+            tools/check.py
+            tools/audit.py
+            art/tokoh/majapahit.png
+            art/tokoh/mataram.png
+            art/tokoh/sriwijaya.png
+            art/tokoh/sunda.png
+            audio/zombie.wav
+          )
+          missing=0
+          for file in "${required_files[@]}"; do
+            if [ ! -s "$file" ]; then
+              echo "::error file=$file::File proyek wajib tidak ditemukan atau kosong: $file"
+              missing=1
+            fi
+          done
+          [ "$missing" -eq 0 ] || exit 1
 
-          if ! grep -q '^## Build APK otomatis
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
@@ -88,40 +109,33 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Install Android SDK packages for Godot 4.4
+      - name: Install Android SDK packages for Godot 4.4.1
         shell: bash
         run: |
           set -euo pipefail
-          sdkmanager --sdk_root="$ANDROID_HOME" \
-            "platform-tools" \
-            "build-tools;34.0.0" \
-            "platforms;android-34" \
-            "cmake;3.10.2.4988404" \
-            "ndk;23.2.8568313"
           yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
+          sdkmanager --sdk_root="$ANDROID_HOME" "platform-tools" "build-tools;34.0.0" "platforms;android-34" "cmake;3.10.2.4988404" "ndk;23.2.8568313"
 
-      - name: Install Godot 4.4.1 and matching export templates
+      - name: Install Godot 4.4.1 and export templates
         shell: bash
         run: |
           set -euo pipefail
           GODOT_ARCHIVE="Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
           TEMPLATE_ARCHIVE="Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
           BASE_URL="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable"
-
           curl --fail --location --retry 3 "$BASE_URL/$GODOT_ARCHIVE" -o "/tmp/$GODOT_ARCHIVE"
+          mkdir -p /tmp/godot-bin
           unzip -q "/tmp/$GODOT_ARCHIVE" -d /tmp/godot-bin
           sudo install -m 0755 "/tmp/godot-bin/Godot_v${GODOT_VERSION}-stable_linux.x86_64" /usr/local/bin/godot
-
           curl --fail --location --retry 3 "$BASE_URL/$TEMPLATE_ARCHIVE" -o "/tmp/$TEMPLATE_ARCHIVE"
           mkdir -p "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          mkdir -p /tmp/godot-templates
           unzip -q "/tmp/$TEMPLATE_ARCHIVE" -d /tmp/godot-templates
           cp -a /tmp/godot-templates/templates/. "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/"
-
           godot --version
           test -s "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/android_debug.apk"
-          test -s "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/android_release.apk"
 
-      - name: Configure Godot Android SDK paths and debug signing key
+      - name: Configure Android SDK paths and debug signing key
         shell: bash
         run: |
           set -euo pipefail
@@ -132,48 +146,16 @@ jobs:
           export/android/android_sdk_path = "$ANDROID_HOME"
           export/android/java_sdk_path = "$JAVA_HOME"
           EOF
-
-          keytool -genkeypair -v \
-            -keystore "$HOME/.android/debug.keystore" \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -dname "CN=Android Debug,O=Android,C=US" \
-            -keyalg RSA -keysize 2048 -validity 10000
-
-          {
-            echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$HOME/.android/debug.keystore"
-            echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey"
-            echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android"
-          } >> "$GITHUB_ENV"
+          keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 10000
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$HOME/.android/debug.keystore" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android" >> "$GITHUB_ENV"
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
-      - name: Generate procedural artwork and sounds
-        shell: bash
-        run: |
-          set -euo pipefail
-          python -m pip install --disable-pip-version-check numpy pillow
-          mkdir -p art/ui art/tokoh audio
-          python tools/make_assets.py
-          python tools/make_audio.py
-          python tools/make_menu.py
-
-      - name: Commit generated project assets
-        shell: bash
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add art/ui art/menu_bg.png art/lambang_*.png audio/
-          if ! git diff --cached --quiet; then
-            git commit -m "Generate procedural game assets"
-            git push origin "HEAD:main"
-          fi
-
       - name: Run static checks and balance audit
         shell: bash
         run: |
@@ -187,7 +169,7 @@ jobs:
           set -euo pipefail
           GODOT=/usr/local/bin/godot tools/uji.sh
 
-      - name: Export installable Android APK
+      - name: Import project resources and export Android APK
         shell: bash
         run: |
           set -euo pipefail
@@ -200,146 +182,7 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging build/Nusantara-Zaman-Kerajaan-debug.apk | sed -n '1,3p'
           sha256sum build/Nusantara-Zaman-Kerajaan-debug.apk
 
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: Nusantara-Android-APK
-          path: build/Nusantara-Zaman-Kerajaan-debug.apk
-          if-no-files-found: error
-          retention-days: 30
- README.md; then
-            cat >> README.md <<'EOF'
-
-          ## Build APK otomatis
-          Setiap perubahan source atau unggahan ZIP proyek ke branch `main` menjalankan audit, tes, dan build APK Android melalui GitHub Actions. Unduh APK pada artifact `Nusantara-Android-APK` dari run terbaru di tab Actions.
-          EOF
-          fi
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          if ! git diff --cached --quiet; then
-            git commit -m "Import Nusantara project source and prepare Android build"
-            git push origin "HEAD:main"
-          fi
-
-      - name: Set up Java 17
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-
-      - name: Install Android SDK packages for Godot 4.4
-        shell: bash
-        run: |
-          set -euo pipefail
-          sdkmanager --sdk_root="$ANDROID_HOME" \
-            "platform-tools" \
-            "build-tools;34.0.0" \
-            "platforms;android-34" \
-            "cmake;3.10.2.4988404" \
-            "ndk;23.2.8568313"
-          yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
-
-      - name: Install Godot 4.4.1 and matching export templates
-        shell: bash
-        run: |
-          set -euo pipefail
-          GODOT_ARCHIVE="Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
-          TEMPLATE_ARCHIVE="Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
-          BASE_URL="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable"
-
-          curl --fail --location --retry 3 "$BASE_URL/$GODOT_ARCHIVE" -o "/tmp/$GODOT_ARCHIVE"
-          unzip -q "/tmp/$GODOT_ARCHIVE" -d /tmp/godot-bin
-          sudo install -m 0755 "/tmp/godot-bin/Godot_v${GODOT_VERSION}-stable_linux.x86_64" /usr/local/bin/godot
-
-          curl --fail --location --retry 3 "$BASE_URL/$TEMPLATE_ARCHIVE" -o "/tmp/$TEMPLATE_ARCHIVE"
-          mkdir -p "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
-          unzip -q "/tmp/$TEMPLATE_ARCHIVE" -d /tmp/godot-templates
-          cp -a /tmp/godot-templates/templates/. "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/"
-
-          godot --version
-          test -s "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/android_debug.apk"
-          test -s "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/android_release.apk"
-
-      - name: Configure Godot Android SDK paths and debug signing key
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$HOME/.config/godot" "$HOME/.android"
-          cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF
-          [gd_resource type="EditorSettings" format=3]
-          [resource]
-          export/android/android_sdk_path = "$ANDROID_HOME"
-          export/android/java_sdk_path = "$JAVA_HOME"
-          EOF
-
-          keytool -genkeypair -v \
-            -keystore "$HOME/.android/debug.keystore" \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -dname "CN=Android Debug,O=Android,C=US" \
-            -keyalg RSA -keysize 2048 -validity 10000
-
-          {
-            echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$HOME/.android/debug.keystore"
-            echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey"
-            echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android"
-          } >> "$GITHUB_ENV"
-
-      - name: Generate procedural artwork and sounds
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 -m pip install --disable-pip-version-check numpy pillow
-          mkdir -p art/ui art/tokoh audio
-          python3 tools/make_assets.py
-          python3 tools/make_audio.py
-          python3 tools/make_menu.py
-
-      - name: Commit generated project assets
-        shell: bash
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add art/ui art/menu_bg.png art/lambang_*.png audio/
-          if ! git diff --cached --quiet; then
-            git commit -m "Generate procedural game assets"
-            git push origin "HEAD:main"
-          fi
-
-      - name: Run static checks and balance audit
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 tools/check.py
-          python3 tools/audit.py
-
-      - name: Run Godot automated tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          GODOT=/usr/local/bin/godot tools/uji.sh
-
-      - name: Export installable Android APK
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p build
-          godot --headless --editor --path . --quit
-          godot --headless --path . --export-debug "Android" build/Nusantara-Zaman-Kerajaan-debug.apk
-          test -s build/Nusantara-Zaman-Kerajaan-debug.apk
-          unzip -t build/Nusantara-Zaman-Kerajaan-debug.apk >/dev/null
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose build/Nusantara-Zaman-Kerajaan-debug.apk
-          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging build/Nusantara-Zaman-Kerajaan-debug.apk | sed -n '1,3p'
-          sha256sum build/Nusantara-Zaman-Kerajaan-debug.apk
-
-      - name: Upload APK artifact
+      - name: Upload installable APK
         uses: actions/upload-artifact@v7
         with:
           name: Nusantara-Android-APK
