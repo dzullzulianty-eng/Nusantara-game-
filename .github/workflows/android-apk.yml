@@ -10,6 +10,7 @@ on:
       - "**/*.zip"
       - "*.tar.xz"
       - "**/*.tar.xz"
+      - ".upload/**"
       - "project.godot"
       - "export_presets.cfg"
       - "**/*.gd"
@@ -40,35 +41,41 @@ jobs:
         with:
           persist-credentials: true
 
-      - name: Import uploaded project ZIP
+      - name: Import Nusantara stage 26 source
         shell: bash
         run: |
           set -euo pipefail
           shopt -s nullglob
+          mkdir -p .ci-import
+          parts=( .upload/nusantara26/part-*.b64 )
           archives=( ./*.zip ./*.tar.xz )
-          if [ "${#archives[@]}" -gt 1 ]; then
-            echo "::error::Ditemukan lebih dari satu ZIP. Sisakan satu ZIP proyek tahap 26 di root repository."
-            printf '%s\n' "${archives[@]}"
-            exit 1
-          fi
-          if [ "${#archives[@]}" -eq 1 ]; then
+
+          if [ "${#parts[@]}" -gt 0 ]; then
+            if [ "${#archives[@]}" -gt 0 ]; then
+              echo "::error::Hapus arsip ZIP/TAR lain sebelum mengimpor paket internal."
+              exit 1
+            fi
+            echo "Merakit ${#parts[@]} bagian arsip sumber tahap 26"
+            cat "${parts[@]}" | base64 --decode > /tmp/nusantara_tahap26.tar.xz
+            tar -xJf /tmp/nusantara_tahap26.tar.xz -C .ci-import
+          elif [ "${#archives[@]}" -eq 1 ]; then
             archive="${archives[0]}"
-            echo "Mengimpor ${archive}"
-            rm -rf .ci-import
-            mkdir -p .ci-import
             case "$archive" in
               *.tar.xz) tar -xJf "$archive" -C .ci-import ;;
               *) unzip -q "$archive" -d .ci-import ;;
             esac
-            project_file="$(find .ci-import -type f -name project.godot -print -quit)"
-            if [ -z "$project_file" ]; then
-              echo "::error::ZIP tidak berisi project.godot."
-              exit 1
-            fi
+            rm -f "$archive"
+          elif [ "${#archives[@]}" -gt 1 ]; then
+            echo "::error::Ditemukan lebih dari satu arsip proyek."
+            exit 1
+          fi
+
+          project_file="$(find .ci-import -type f -name project.godot -print -quit)"
+          if [ -n "$project_file" ]; then
             project_dir="$(dirname "$project_file")"
             cp -a "$project_dir"/. .
-            rm -rf .ci-import "$archive"
           fi
+          rm -rf .ci-import .upload
 
           required_files=(
             project.godot
