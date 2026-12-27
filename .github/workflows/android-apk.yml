@@ -47,7 +47,7 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           mkdir -p .ci-import
-          parts=( .upload/nusantara26/part-*.b64 )
+          parts=( .upload/nusantara26/part-*.bin )
           archives=( ./*.zip ./*.tar.xz )
 
           if [ "${#parts[@]}" -gt 0 ]; then
@@ -56,7 +56,7 @@ jobs:
               exit 1
             fi
             echo "Merakit ${#parts[@]} bagian arsip sumber tahap 26"
-            cat "${parts[@]}" | base64 --decode > /tmp/nusantara_tahap26.tar.xz
+            cat "${parts[@]}" > /tmp/nusantara_tahap26.tar.xz
             tar -xJf /tmp/nusantara_tahap26.tar.xz -C .ci-import
           elif [ "${#archives[@]}" -eq 1 ]; then
             archive="${archives[0]}"
